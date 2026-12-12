@@ -353,12 +353,32 @@ export function viewFor(g, id) {
  */
 export function peerOptions() {
   const env = import.meta.env || {}
-  if (!env.VITE_PEER_HOST) return { debug: 1 }
+  const opts = { debug: 1, config: { iceServers: iceServers(env) } }
+  if (!env.VITE_PEER_HOST) return opts
   return {
-    debug: 1,
+    ...opts,
     host: env.VITE_PEER_HOST,
     port: Number(env.VITE_PEER_PORT) || 443,
     path: env.VITE_PEER_PATH || '/',
     secure: env.VITE_PEER_SECURE ? env.VITE_PEER_SECURE === 'true' : true,
   }
+}
+
+/**
+ * Servidores para que el teléfono y el TV se encuentren. Los TURN que trae PeerJS por defecto
+ * (eu-0/us-0.turn.peerjs.com) ya no existen, así que si la conexión directa falla (teléfono en datos,
+ * WiFi de invitados, router que aísla equipos) no había plan B y el teléfono se quedaba en "Entrando…".
+ * Para tener ese plan B pon un TURN propio en Vercel: VITE_TURN_URL (se pueden poner varios separados
+ * por coma), VITE_TURN_USERNAME y VITE_TURN_CREDENTIAL. Metered.ca o Cloudflare Calls tienen plan gratis.
+ */
+function iceServers(env) {
+  const list = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }]
+  if (env.VITE_TURN_URL) {
+    list.push({
+      urls: env.VITE_TURN_URL.split(',').map((u) => u.trim()).filter(Boolean),
+      username: env.VITE_TURN_USERNAME,
+      credential: env.VITE_TURN_CREDENTIAL,
+    })
+  }
+  return list
 }

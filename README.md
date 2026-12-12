@@ -47,6 +47,7 @@ Después en [vercel.com/new](https://vercel.com/new) importa el repo. Vercel det
 * Lo que cada quien va escribiendo se guarda en su teléfono, así que si se le cierra la página no lo pierde.
 * El servidor público de PeerJS solo se usa para "presentar" los teléfonos con el TV; los datos van directo. Si algún día falla, puedes correr tu propio servidor PeerJS y poner `VITE_PEER_HOST`, `VITE_PEER_PORT`, `VITE_PEER_PATH` y `VITE_PEER_SECURE` en las variables de entorno de Vercel.
 * Funciona mejor si todos están en el WiFi de la casa.
+* Si un teléfono se queda en "Entrando a la sala…" es que no logra conectarse directo con el TV (teléfono en datos, WiFi de invitados o un router que aísla los equipos). Para que funcione igual en esos casos, crea un servidor TURN gratis (por ejemplo en metered.ca) y pon `VITE_TURN_URL`, `VITE_TURN_USERNAME` y `VITE_TURN_CREDENTIAL` en las variables de entorno de Vercel. En `VITE_TURN_URL` puedes poner varias direcciones separadas por coma.
 
 ## Archivos
 

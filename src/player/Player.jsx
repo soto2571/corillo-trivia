@@ -91,6 +91,7 @@ function JoinForm({ code, setCode, lockCode, profile, onJoin }) {
 function PlayerGame({ code, profile, pid, onEditProfile }) {
   const [status, setStatus] = useState('connecting') // connecting | connected | reconnecting | nohost
   const [view, setView] = useState(null)
+  const [slow, setSlow] = useState(false) // lleva rato sin poder entrar
   const [roster, setRoster] = useState([])
   const [deadline, setDeadline] = useState(0)
   const [pick, setPick] = useState({ q: -1, option: null })
@@ -102,11 +103,14 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
     let conn = null
     let retryTimer = null
     let openTimer = null
+    let peerTimer = null
+    const slowTimer = setTimeout(() => setSlow(true), 15000)
 
     const retry = () => {
       if (dead) return
       clearTimeout(retryTimer)
       clearTimeout(openTimer)
+      clearTimeout(peerTimer)
       setStatus((s) => (s === 'connected' ? 'reconnecting' : s))
       retryTimer = setTimeout(connect, 2500)
     }
@@ -115,12 +119,17 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
       if (dead) return
       try { peer && peer.destroy() } catch { /* nada */ }
       peer = new Peer(peerOptions())
+      // Si el servidor de PeerJS no contesta, no nos quedamos esperando para siempre
+      peerTimer = setTimeout(() => { if (!peer.open) retry() }, 10000)
       peer.on('open', () => {
+        clearTimeout(peerTimer)
         conn = peer.connect(PEER_PREFIX + code, { serialization: 'binary', reliable: true })
         connRef.current = conn
         openTimer = setTimeout(() => { if (!conn.open) retry() }, 10000)
         conn.on('open', () => {
           clearTimeout(openTimer)
+          clearTimeout(slowTimer)
+          setSlow(false)
           setStatus('connected')
           conn.send({ type: 'join', id: pid, name: profile.name, photo: profile.photo })
         })
@@ -155,6 +164,8 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
       dead = true
       clearTimeout(retryTimer)
       clearTimeout(openTimer)
+      clearTimeout(peerTimer)
+      clearTimeout(slowTimer)
       document.removeEventListener('visibilitychange', onVisible)
       try { peer && peer.destroy() } catch { /* nada */ }
     }
@@ -185,7 +196,7 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
       </div>
 
       {status !== 'connected' || !view ? (
-        <Connecting status={status} code={code} onEdit={onEditProfile} />
+        <Connecting status={status} code={code} slow={slow} onEdit={onEditProfile} />
       ) : view.phase === 'writing' && view.writing ? (
         <PhoneWriting key={view.writing.round} view={view} roster={roster} deadline={deadline} send={send} code={code} />
       ) : (
@@ -195,7 +206,7 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
   )
 }
 
-function Connecting({ status, code, onEdit }) {
+function Connecting({ status, code, slow, onEdit }) {
   return (
     <div className="phone-center">
       <div className="spinner" />
@@ -206,6 +217,12 @@ function Connecting({ status, code, onEdit }) {
         </>
       ) : (
         <h2>{status === 'reconnecting' ? 'Reconectando…' : `Entrando a la sala ${code}…`}</h2>
+      )}
+      {slow && status !== 'nohost' && (
+        <p className="muted">
+          Está tardando. Asegúrate de estar en el mismo WiFi que el TV (no en datos) y de que no sea un WiFi de invitados.
+          Sigo intentando…
+        </p>
       )}
       <button className="link" onClick={onEdit}>Cambiar nombre, foto o código</button>
     </div>
