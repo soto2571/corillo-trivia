@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Peer from 'peerjs'
 import Avatar from '../Avatar.jsx'
-import { COLORS, PEER_PREFIX, SHAPES, peerOptions, uid } from '../lib/game.js'
+import { PEER_PREFIX, SUGGESTIONS, isComplete, peerOptions, uid } from '../lib/game.js'
 import { fileToAvatar, load, save, useNow } from '../lib/utils.js'
 
 export default function Player({ initialCode }) {
@@ -56,7 +56,7 @@ function JoinForm({ code, setCode, lockCode, profile, onJoin }) {
 
   return (
     <div className="phone join">
-      <h1 className="title small-title">Trivia del Corillo</h1>
+      <h1 className="title small-title">¿Quién es más propenso?</h1>
 
       <label className="photo-pick">
         {photo ? <img src={photo} alt="Tu foto" /> : <span>{busy ? '…' : '📸'}</span>}
@@ -78,6 +78,12 @@ function JoinForm({ code, setCode, lockCode, profile, onJoin }) {
       <button className="btn primary big full" disabled={!canJoin || busy} onClick={() => onJoin({ name: name.trim(), photo })}>
         Entrar {lockCode ? `a la sala ${code}` : ''} 🎉
       </button>
+
+      {!lockCode && (
+        <a className="btn ghost full host-link" href="?tv">
+          📺 Crear sala (en la compu del TV)
+        </a>
+      )}
     </div>
   )
 }
@@ -85,6 +91,7 @@ function JoinForm({ code, setCode, lockCode, profile, onJoin }) {
 function PlayerGame({ code, profile, pid, onEditProfile }) {
   const [status, setStatus] = useState('connecting') // connecting | connected | reconnecting | nohost
   const [view, setView] = useState(null)
+  const [roster, setRoster] = useState([])
   const [deadline, setDeadline] = useState(0)
   const [pick, setPick] = useState({ q: -1, option: null })
   const connRef = useRef(null)
@@ -100,7 +107,7 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
       if (dead) return
       clearTimeout(retryTimer)
       clearTimeout(openTimer)
-      setStatus((s) => (s === 'nohost' ? s : s === 'connected' ? 'reconnecting' : s))
+      setStatus((s) => (s === 'connected' ? 'reconnecting' : s))
       retryTimer = setTimeout(connect, 2500)
     }
 
@@ -118,9 +125,10 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
           conn.send({ type: 'join', id: pid, name: profile.name, photo: profile.photo })
         })
         conn.on('data', (msg) => {
+          if (msg?.type === 'roster') setRoster(msg.players || [])
           if (msg?.type !== 'state') return
           setView(msg)
-          if (msg.phase === 'question') setDeadline(Date.now() + msg.remainingMs)
+          if (msg.phase === 'question' || msg.phase === 'writing') setDeadline(Date.now() + msg.remainingMs)
         })
         conn.on('close', retry)
         conn.on('error', retry)
@@ -149,15 +157,20 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
     }
   }, [code, pid, profile])
 
-  const answer = (i) => {
+  const send = (msg) => {
     const conn = connRef.current
-    if (!conn || !conn.open || !view) return
-    conn.send({ type: 'answer', option: i })
-    setPick({ q: view.qIndex, option: i })
+    if (conn && conn.open) conn.send(msg)
+  }
+
+  const answer = (id) => {
+    if (!view) return
+    send({ type: 'answer', option: id })
+    setPick({ q: view.qIndex, option: id })
     if (navigator.vibrate) navigator.vibrate(40)
   }
 
   const me = view?.me || { name: profile.name, photo: profile.photo, score: 0 }
+  const byId = Object.fromEntries(roster.map((p) => [p.id, p]))
 
   return (
     <div className="phone">
@@ -170,8 +183,10 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
 
       {status !== 'connected' || !view ? (
         <Connecting status={status} code={code} onEdit={onEditProfile} />
+      ) : view.phase === 'writing' && view.writing ? (
+        <PhoneWriting key={view.writing.round} view={view} roster={roster} deadline={deadline} send={send} code={code} />
       ) : (
-        <PhoneScreen view={view} deadline={deadline} pick={pick} onAnswer={answer} onEdit={onEditProfile} />
+        <PhoneScreen view={view} byId={byId} deadline={deadline} pick={pick} onAnswer={answer} onEdit={onEditProfile} />
       )}
     </div>
   )
@@ -194,12 +209,103 @@ function Connecting({ status, code, onEdit }) {
   )
 }
 
-function PhoneScreen({ view, deadline, pick, onAnswer, onEdit }) {
-  const now = useNow(250)
-  const { phase, question, me } = view
-  const myAnswer = view.myAnswer ?? (pick.q === view.qIndex ? pick.option : null)
+/* ---------------- Fase de escribir preguntas ---------------- */
 
-  if (phase === 'setup' || phase === 'lobby') {
+function PhoneWriting({ view, roster, deadline, send, code }) {
+  const now = useNow(500)
+  const per = view.perPerson
+  const storeKey = `corillo_draft_${code}_${view.writing.round}`
+  const [items, setItems] = useState(() => {
+    const base = load(storeKey, null) || view.writing.items || []
+    return Array.from({ length: per }, (_, i) => ({ text: base[i]?.text || '', pick: base[i]?.pick || null }))
+  })
+  const [done, setDone] = useState(!!view.writing.done)
+  const first = useRef(true)
+
+  useEffect(() => {
+    save(storeKey, items)
+    const t = setTimeout(() => send({ type: 'draft', items, done }), first.current ? 0 : 350)
+    first.current = false
+    return () => clearTimeout(t)
+  }, [items, done]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const left = Math.max(0, Math.ceil((deadline - now) / 1000))
+  const nDone = items.filter(isComplete).length
+  const setItem = (i, patch) => setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+
+  const dice = (i) => {
+    const used = new Set(items.map((x) => x.text))
+    const pool = SUGGESTIONS.filter((s) => !used.has(s))
+    setItem(i, { text: pool[Math.floor(Math.random() * pool.length)] || SUGGESTIONS[0] })
+  }
+
+  const timer = (
+    <span className={`phone-clock wide ${left <= 30 ? 'urgent' : ''}`}>
+      {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
+    </span>
+  )
+
+  if (done) {
+    return (
+      <div className="phone-center">
+        {timer}
+        <div className="result-emoji pop">✅</div>
+        <h2>¡Listo! Mandaste {nDone} preguntas</h2>
+        <p className="muted">Esperando a los demás… mira el TV</p>
+        <button className="btn ghost" onClick={() => setDone(false)}>✏️ Editar mis preguntas</button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="phone-write">
+      <div className="phone-q-head">
+        <span className="pill">{nDone}/{per} listas</span>
+        {timer}
+      </div>
+      <p className="phone-q-text">¿Quién es más propenso a…?</p>
+      <p className="muted small center">Escribe y escoge a quién le toca. Es secreto 🤫</p>
+
+      {items.map((it, i) => (
+        <div className={`wcard ${isComplete(it) ? 'ok' : ''}`} key={i}>
+          <div className="wcard-top">
+            <span className="qnum">{i + 1}</span>
+            <input
+              className="winput"
+              placeholder="…llegar tarde a una salida"
+              maxLength={90}
+              value={it.text}
+              onChange={(e) => setItem(i, { text: e.target.value })}
+            />
+            <button className="icon" title="Dame una idea" onClick={() => dice(i)}>🎲</button>
+          </div>
+          <div className="wpicker">
+            {roster.map((p) => (
+              <button key={p.id} className={`wpick ${it.pick === p.id ? 'sel' : ''}`} onClick={() => setItem(i, { pick: p.id })}>
+                <Avatar player={p} size={46} />
+                <span>{p.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+
+      <button className="btn primary big full sticky-btn" disabled={nDone < per} onClick={() => setDone(true)}>
+        {nDone < per ? `Te faltan ${per - nDone}` : '¡Listo! ✅'}
+      </button>
+    </div>
+  )
+}
+
+/* ---------------- Resto del juego ---------------- */
+
+function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
+  const now = useNow(250)
+  const { phase, question: q, me } = view
+  const myAnswer = view.myAnswer ?? (pick.q === view.qIndex ? pick.option : null)
+  const P = (id) => byId[id] || { name: '¿?', photo: null }
+
+  if (phase === 'lobby') {
     return (
       <div className="phone-center">
         <Avatar player={me} size={140} className="pop" />
@@ -211,13 +317,30 @@ function PhoneScreen({ view, deadline, pick, onAnswer, onEdit }) {
     )
   }
 
-  if (phase === 'question' && question) {
+  if (phase === 'question' && q) {
     const left = Math.max(0, Math.ceil((deadline - now) / 1000))
+    if (q.isMine) {
+      return (
+        <div className="phone-center">
+          <div className="result-emoji">🤫</div>
+          <h2>Esta la escribiste tú</h2>
+          <p className="muted">"Más propenso a {q.text}"</p>
+          {q.pick && (
+            <div className="mini-pick">
+              <span className="muted">Escogiste a</span>
+              <Avatar player={P(q.pick)} size={64} />
+              <b>{P(q.pick).name}</b>
+            </div>
+          )}
+          <p className="muted small">No puedes votar. Disimula 😏</p>
+        </div>
+      )
+    }
     if (myAnswer != null) {
       return (
         <div className="phone-center">
-          <div className="big-swatch pop" style={{ background: COLORS[myAnswer % COLORS.length] }}>{SHAPES[myAnswer % SHAPES.length]}</div>
-          <h2>Votaste por {question.options[myAnswer]}</h2>
+          <Avatar player={P(myAnswer)} size={140} className="pop" />
+          <h2>Votaste por {P(myAnswer).name}</h2>
           <p className="muted">Esperando a los demás… ⏳</p>
         </div>
       )
@@ -235,12 +358,13 @@ function PhoneScreen({ view, deadline, pick, onAnswer, onEdit }) {
           <span className="pill">{view.qIndex + 1}/{view.total}</span>
           <span className={`phone-clock ${left <= 5 ? 'urgent' : ''}`}>{left}</span>
         </div>
-        <p className="phone-q-text">{question.text}</p>
-        <div className={`phone-opts n${question.options.length}`}>
-          {question.options.map((label, i) => (
-            <button key={i} className="phone-opt" style={{ background: COLORS[i % COLORS.length] }} onClick={() => onAnswer(i)}>
-              <span className="shape">{SHAPES[i % SHAPES.length]}</span>
-              <span>{label}</span>
+        <p className="muted center small" style={{ margin: 0 }}>¿Quién es más propenso a…</p>
+        <p className="phone-q-text">{q.text}?</p>
+        <div className="vote-grid">
+          {q.options.map((id) => (
+            <button key={id} className="vote-btn" onClick={() => onAnswer(id)}>
+              <Avatar player={P(id)} size={72} />
+              <span>{P(id).name}</span>
             </button>
           ))}
         </div>
@@ -248,16 +372,30 @@ function PhoneScreen({ view, deadline, pick, onAnswer, onEdit }) {
     )
   }
 
-  if ((phase === 'reveal' || phase === 'scores') && question) {
-    const winners = view.correctOptions || []
-    const right = myAnswer != null && winners.includes(myAnswer)
+  if (['revealPick', 'revealVotes', 'scores'].includes(phase) && q) {
+    const right = myAnswer != null && myAnswer === q.pick
     return (
-      <div className={`phone-center result ${right ? 'good' : myAnswer != null ? 'bad' : ''}`}>
-        <div className="result-emoji pop">{right ? '🎯' : myAnswer != null ? '😬' : '😴'}</div>
-        <h2>{right ? '¡Le diste!' : myAnswer != null ? 'Nope' : 'No contestaste'}</h2>
-        {right && <div className="plus">+{me.lastPoints}</div>}
-        {winners.length > 0 && (
-          <p className="muted">La mayoría votó: <b>{winners.map((i) => question.options[i]).join(' / ')}</b></p>
+      <div className={`phone-center result ${q.isMine ? '' : right ? 'good' : myAnswer != null ? 'bad' : ''}`}>
+        {q.isMine ? (
+          <>
+            <div className="result-emoji pop">📝</div>
+            <h2>Era tu pregunta</h2>
+          </>
+        ) : (
+          <>
+            <div className="result-emoji pop">{right ? '🎯' : myAnswer != null ? '😬' : '😴'}</div>
+            <h2>{right ? '¡Le diste!' : myAnswer != null ? 'Nope' : 'No votaste'}</h2>
+            {right && <div className="plus">+{me.lastPoints}</div>}
+          </>
+        )}
+        <div className="mini-pick">
+          <Avatar player={P(q.author)} size={44} />
+          <span className="muted">escogió a</span>
+          <Avatar player={P(q.pick)} size={44} />
+          <b>{P(q.pick).name}</b>
+        </div>
+        {q.majority && q.majority.length > 0 && (
+          <p className="muted">La mayoría dijo: <b>{q.majority.map((id) => P(id).name).join(' / ')}</b></p>
         )}
         <p className="rank-line">Vas en el lugar <b>#{me.rank}</b> de {view.playerCount}</p>
       </div>
@@ -271,7 +409,7 @@ function PhoneScreen({ view, deadline, pick, onAnswer, onEdit }) {
         <div className="result-emoji pop">{medal}</div>
         <h2>Quedaste #{me.rank} de {view.playerCount}</h2>
         <p className="plus">{me.score} pts</p>
-        <p className="muted">{me.correct} de {view.total} buenas</p>
+        <p className="muted">{me.correct} buenas</p>
         <p className="muted small">Mira el TV para las tablas 🏆</p>
       </div>
     )

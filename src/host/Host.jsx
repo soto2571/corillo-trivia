@@ -1,21 +1,27 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import Peer from 'peerjs'
-import { DEFAULT_CONFIG, EMPTY_GAME, PEER_PREFIX, makeCode, peerOptions, reducer, viewFor } from '../lib/game.js'
+import { EMPTY_GAME, PEER_PREFIX, expectedVoters, isComplete, makeCode, peerOptions, reducer, rosterFor, rosterKey, viewFor } from '../lib/game.js'
 import { load, save } from '../lib/utils.js'
-import Editor from './Editor.jsx'
 import Lobby from './Lobby.jsx'
-import { QuestionScreen, RevealScreen, ScoresScreen, FinalScreen } from './GameScreens.jsx'
+import WritingScreen from './WritingScreen.jsx'
+import { QuestionScreen, RevealPickScreen, RevealVotesScreen, ScoresScreen, FinalScreen } from './GameScreens.jsx'
 
 export default function Host() {
-  const [config, setConfig] = useState(() => load('corillo_config', DEFAULT_CONFIG))
-  const [game, dispatch] = useReducer(reducer, null, () => ({ ...EMPTY_GAME, ...load('corillo_game', {}) }))
+  const [game, dispatch] = useReducer(reducer, null, () => {
+    const saved = load('corillo_game2', {})
+    return { ...EMPTY_GAME, ...saved, settings: { ...EMPTY_GAME.settings, ...(saved.settings || {}) } }
+  })
   const [peerStatus, setPeerStatus] = useState('off') // off | connecting | ready
   const conns = useRef(new Map()) // playerId -> DataConnection
   const gameRef = useRef(game)
   gameRef.current = game
 
-  useEffect(() => save('corillo_config', config), [config])
-  useEffect(() => save('corillo_game', game), [game])
+  useEffect(() => save('corillo_game2', game), [game])
+
+  // La sala se crea sola la primera vez
+  useEffect(() => {
+    if (!game.code) dispatch({ type: 'openLobby', code: makeCode() })
+  }, [game.code])
 
   // ---------- Servidor de la sala (PeerJS / WebRTC) ----------
   useEffect(() => {
@@ -31,14 +37,16 @@ export default function Host() {
           const old = conns.current.get(msg.id)
           if (old && old !== conn) old.close()
           conn.playerId = msg.id
+          conn.rosterKey = null
           conns.current.set(msg.id, conn)
           const name = String(msg.name || 'Sin nombre').trim().slice(0, 20) || 'Sin nombre'
           const photo = typeof msg.photo === 'string' && msg.photo.length < 300000 ? msg.photo : null
           dispatch({ type: 'join', id: msg.id, name, photo })
-          // Mandar el estado de inmediato (por si el estado no cambia)
-          setTimeout(() => conn.open && conn.send(viewFor(gameRef.current, msg.id)), 50)
+          setTimeout(() => sendTo(conn, gameRef.current), 50)
         } else if (msg.type === 'answer' && conn.playerId) {
-          dispatch({ type: 'answer', id: conn.playerId, option: Number(msg.option), now: Date.now() })
+          dispatch({ type: 'answer', id: conn.playerId, option: String(msg.option), now: Date.now() })
+        } else if (msg.type === 'draft' && conn.playerId) {
+          dispatch({ type: 'draft', id: conn.playerId, items: msg.items, done: msg.done })
         }
       })
       conn.on('close', () => {
@@ -86,24 +94,37 @@ export default function Host() {
 
   // ---------- Mandar el estado a cada teléfono cuando cambia algo ----------
   useEffect(() => {
-    for (const [id, conn] of conns.current) {
-      if (conn.open) conn.send(viewFor(game, id))
+    for (const conn of conns.current.values()) sendTo(conn, game)
+  }, [game])
+
+  // ---------- Fase de escribir: se acaba el tiempo o todos terminaron ----------
+  useEffect(() => {
+    if (game.phase !== 'writing') return
+    const t = setTimeout(() => dispatch({ type: 'startGame', now: Date.now() }), Math.max(0, game.writeEndsAt - Date.now()))
+    return () => clearTimeout(t)
+  }, [game.phase, game.writeEndsAt])
+
+  useEffect(() => {
+    if (game.phase !== 'writing') return
+    const online = Object.values(game.players).filter((p) => p.connected)
+    if (online.length && online.every((p) => game.drafts[p.id]?.done && game.drafts[p.id].items.some(isComplete))) {
+      const t = setTimeout(() => dispatch({ type: 'startGame', now: Date.now() }), 1500)
+      return () => clearTimeout(t)
     }
   }, [game])
 
-  // ---------- Reloj: se acaba el tiempo → revelar ----------
+  // ---------- Pregunta: se acaba el tiempo o todos votaron ----------
   useEffect(() => {
     if (game.phase !== 'question') return
-    const t = setTimeout(() => dispatch({ type: 'reveal' }), Math.max(0, game.endsAt - Date.now()))
+    const t = setTimeout(() => dispatch({ type: 'revealPick' }), Math.max(0, game.endsAt - Date.now()))
     return () => clearTimeout(t)
   }, [game.phase, game.qIndex, game.endsAt])
 
-  // ---------- Si todos los conectados contestaron → revelar ----------
   useEffect(() => {
     if (game.phase !== 'question') return
-    const online = Object.values(game.players).filter((p) => p.connected)
-    if (online.length && online.every((p) => game.answers[p.id])) {
-      const t = setTimeout(() => dispatch({ type: 'reveal' }), 900)
+    const voters = expectedVoters(game)
+    if (voters.every((p) => game.answers[p.id])) {
+      const t = setTimeout(() => dispatch({ type: 'revealPick' }), 900)
       return () => clearTimeout(t)
     }
   }, [game])
@@ -111,65 +132,71 @@ export default function Host() {
   // ---------- Teclado: Enter / Espacio / → para avanzar ----------
   useEffect(() => {
     const onKey = (e) => {
-      if (['INPUT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement?.tagName)) return
+      if (['INPUT', 'TEXTAREA', 'BUTTON', 'SELECT'].includes(document.activeElement?.tagName)) return
       if (!['Enter', ' ', 'ArrowRight'].includes(e.key)) return
-      const g = gameRef.current
       e.preventDefault()
-      if (g.phase === 'question') dispatch({ type: 'reveal' })
-      else if (g.phase === 'reveal') dispatch({ type: 'scores' })
-      else if (g.phase === 'scores') dispatch({ type: 'next', now: Date.now() })
+      advance(gameRef.current, dispatch)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  const playerCount = Object.keys(game.players).length
+  const next = () => advance(game, dispatch)
 
   switch (game.phase) {
-    case 'setup':
-      return (
-        <Editor
-          config={config}
-          setConfig={setConfig}
-          playerCount={playerCount}
-          onCreate={() => dispatch({ type: 'openLobby', code: makeCode() })}
-        />
-      )
     case 'lobby':
       return (
         <Lobby
           game={game}
-          config={config}
           peerStatus={peerStatus}
-          onStart={() => dispatch({ type: 'start', questions: config.questions, timeLimit: Number(config.timeLimit) || 20, now: Date.now() })}
-          onEdit={() => dispatch({ type: 'toSetup' })}
+          onSettings={(patch) => dispatch({ type: 'settings', patch })}
+          onStart={() => dispatch({ type: 'startWriting', now: Date.now() })}
           onKick={(id) => {
             conns.current.get(id)?.close()
             dispatch({ type: 'kick', id })
           }}
         />
       )
+    case 'writing':
+      return <WritingScreen game={game} onStartNow={() => dispatch({ type: 'startGame', now: Date.now() })} />
     case 'question':
-      return <QuestionScreen game={game} onReveal={() => dispatch({ type: 'reveal' })} />
-    case 'reveal':
-      return <RevealScreen game={game} onNext={() => dispatch({ type: 'scores' })} />
-    case 'scores':
+      return <QuestionScreen game={game} onReveal={() => dispatch({ type: 'revealPick' })} />
+    case 'revealPick':
+      return <RevealPickScreen game={game} onNext={() => dispatch({ type: 'revealVotes' })} />
+    case 'revealVotes':
       return (
-        <ScoresScreen
+        <RevealVotesScreen
           game={game}
+          onScores={() => dispatch({ type: 'scores' })}
           onNext={() => dispatch({ type: 'next', now: Date.now() })}
-          onEnd={() => dispatch({ type: 'final' })}
         />
       )
+    case 'scores':
+      return <ScoresScreen game={game} onNext={next} onEnd={() => dispatch({ type: 'final' })} />
     case 'final':
-      return (
-        <FinalScreen
-          game={game}
-          onAgain={() => dispatch({ type: 'reset', phase: 'lobby' })}
-          onEditor={() => dispatch({ type: 'reset', phase: 'setup' })}
-        />
-      )
+      return <FinalScreen game={game} onAgain={() => dispatch({ type: 'reset' })} />
     default:
       return null
   }
+}
+
+function sendTo(conn, g) {
+  if (!conn.open || !conn.playerId) return
+  const key = rosterKey(g)
+  if (conn.rosterKey !== key) {
+    conn.send({ type: 'roster', players: rosterFor(g) })
+    conn.rosterKey = key
+  }
+  conn.send(viewFor(g, conn.playerId))
+}
+
+/** Avanzar con el teclado. Cada 5 preguntas sale la tabla de puntos sola. */
+function advance(g, dispatch) {
+  if (g.phase === 'question') dispatch({ type: 'revealPick' })
+  else if (g.phase === 'revealPick') dispatch({ type: 'revealVotes' })
+  else if (g.phase === 'revealVotes') {
+    const last = g.qIndex + 1 >= g.questions.length
+    if (last || (g.qIndex + 1) % 5 === 0) dispatch({ type: 'scores' })
+    else dispatch({ type: 'next', now: Date.now() })
+  } else if (g.phase === 'scores') dispatch({ type: 'next', now: Date.now() })
 }

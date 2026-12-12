@@ -1,23 +1,25 @@
-# 🎉 Trivia del Corillo
+# 🎉 ¿Quién es más propenso?
 
-Juego estilo Kahoot para jugar en casa: el TV muestra las preguntas, cada quien entra desde su teléfono escaneando un QR (con nombre y foto) y vota por la opción que cree que **más gente del corillo escogió** en la encuesta secreta.
+Juego de fiesta estilo Kahoot para jugar en casa con el corillo. El TV muestra todo y cada quien juega desde su teléfono escaneando un QR.
 
 No necesita base de datos ni backend: es una página estática. El TV (tu compu) es el "servidor" de la partida y los teléfonos se conectan directo a él por WebRTC usando [PeerJS](https://peerjs.com).
 
 ## Cómo se juega
 
-1. Abre `https://TU-APP.vercel.app/?tv` en la compu conectada al TV.
-2. En el editor escribe las preguntas y las opciones (botón **Usar nombres del corillo** las llena rápido).
-3. Usa **Copiar para WhatsApp** y mándale las preguntas a cada uno por privado.
-4. Cuando te contesten, pon cuántos votos sacó cada opción. La que más votos tenga es la respuesta "correcta" (si hay empate, todas las empatadas cuentan).
-5. Activa **Ocultar votos** antes de poner el TV para que nadie vea las respuestas.
-6. **Crear sala**: sale el QR. Los panas lo escanean, ponen nombre y foto, y aparecen en pantalla.
-7. **¡Empezar!** y a jugar. En el TV puedes avanzar con Enter, Espacio o la flecha →.
+1. Abre `https://TU-APP.vercel.app/?tv` en la compu conectada al TV. Sale un QR y un código de sala.
+2. Cada quien escanea, pone su nombre y su foto (se queda guardado en su teléfono para la próxima).
+3. En el TV ajustas cuántas preguntas escribe cada uno (5 por defecto), cuánto tiempo tienen para escribirlas (4 min) y cuánto para votar (20 s). Dale a **¡Empezar!**
+4. **Fase de escribir:** cada quien completa sus "¿Quién es más propenso a…?" y escoge en secreto a quién le toca. El 🎲 da ideas. En el TV se ve el progreso de todos.
+5. Cuando todos terminan (o se acaba el tiempo) arranca el juego con las preguntas **al azar**.
+6. En cada pregunta todos votan desde el teléfono **menos el que la escribió**.
+7. Se revela primero **quién la escribió y a quién escogió**, y después **qué votó la mayoría**.
+
+En el TV puedes avanzar con Enter, Espacio o la flecha →. Cada 5 preguntas sale la tabla de puntos.
 
 ### Puntos
 
-* Acertar vale 500 puntos + hasta 500 extra según qué tan rápido contestaste.
-* Al final salen tres tablas: **Puntos**, **Más preguntas buenas** y **Más rápidos** (promedio de tiempo en las que acertaste).
+* Si votas por la misma persona que escogió el autor: 500 puntos + hasta 500 extra según qué tan rápido votaste.
+* Al final salen 4 tablas: **Puntos**, **Más buenas**, **Más rápidos** (promedio de tiempo en las que acertaste) y **Más señalado** (a quién votaron más en toda la partida).
 
 ## Correr en tu compu
 
@@ -26,14 +28,14 @@ npm install
 npm run dev
 ```
 
-`npm run dev` ya abre el servidor en tu red local, así que los teléfonos en el mismo WiFi pueden entrar usando la IP de tu Mac (Vite la muestra como "Network", ej. `http://192.168.1.20:5173/?tv`). Con `localhost` los teléfonos no llegan.
+`npm run dev` abre el servidor en tu red local, así que los teléfonos en el mismo WiFi pueden entrar usando la IP de tu Mac (Vite la muestra como "Network", ej. `http://192.168.1.20:5173/?tv`). Con `localhost` los teléfonos no llegan.
 
 ## Publicar en GitHub + Vercel
 
 ```bash
 git init
 git add .
-git commit -m "Trivia del corillo"
+git commit -m "Quien es mas propenso"
 gh repo create corillo-trivia --public --source=. --push   # o créalo en github.com y haz git push
 ```
 
@@ -41,8 +43,13 @@ Después en [vercel.com/new](https://vercel.com/new) importa el repo. Vercel det
 
 ## Detalles
 
-* Las preguntas y la partida se guardan en el navegador del TV (localStorage). Si recargas la página del TV, la partida sigue y los teléfonos se reconectan solos.
-* Usa **Exportar** para guardar las preguntas en un JSON e **Importar** para cargarlas en otra compu.
-* Si una opción se llama igual que un jugador, en el TV sale su foto al lado.
+* La partida se guarda en el navegador del TV. Si recargas la página del TV, la partida sigue y los teléfonos se reconectan solos.
+* Lo que cada quien va escribiendo se guarda en su teléfono, así que si se le cierra la página no lo pierde.
 * El servidor público de PeerJS solo se usa para "presentar" los teléfonos con el TV; los datos van directo. Si algún día falla, puedes correr tu propio servidor PeerJS y poner `VITE_PEER_HOST`, `VITE_PEER_PORT`, `VITE_PEER_PATH` y `VITE_PEER_SECURE` en las variables de entorno de Vercel.
 * Funciona mejor si todos están en el WiFi de la casa.
+
+## Archivos
+
+* `src/lib/game.js`: toda la lógica del juego (fases, puntos, sugerencias). Si quieres cambiar cómo se puntúa, es aquí (`revealPick`).
+* `src/host/`: pantallas del TV.
+* `src/player/Player.jsx`: pantallas del teléfono.

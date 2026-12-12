@@ -1,6 +1,8 @@
 import Avatar from '../Avatar.jsx'
-import { COLORS, SHAPES, fastest, matchPlayer, mostCorrect, ranking } from '../lib/game.js'
+import { expectedVoters, fastest, majorityIds, mostCorrect, mostPointed, ranking, tally } from '../lib/game.js'
 import { fmtSecs, useNow } from '../lib/utils.js'
+
+const GONE = { name: '¿?', photo: null }
 
 function TopBar({ game, right }) {
   return (
@@ -13,15 +15,11 @@ function TopBar({ game, right }) {
   )
 }
 
-function OptionTile({ label, i, players, children, dim, win }) {
-  const match = matchPlayer(label, players)
+function QuestionTitle({ q, small }) {
   return (
-    <div className={`tile ${dim ? 'dim' : ''} ${win ? 'win' : ''}`} style={{ background: COLORS[i % COLORS.length] }}>
-      <span className="shape">{SHAPES[i % SHAPES.length]}</span>
-      {match && <Avatar player={match} size={72} className="tile-avatar" />}
-      <span className="tile-label">{label}</span>
-      {children}
-      {win && <span className="crown">👑</span>}
+    <div className={`q-center ${small ? 'compact' : ''}`}>
+      <p className="q-lead">¿Quién es más propenso a…</p>
+      <h1 className="q-text">{q.text}?</h1>
     </div>
   )
 }
@@ -29,31 +27,36 @@ function OptionTile({ label, i, players, children, dim, win }) {
 export function QuestionScreen({ game, onReveal }) {
   const now = useNow(100)
   const q = game.questions[game.qIndex]
-  const total = game.timeLimit * 1000
+  const total = game.settings.timeLimit * 1000
   const leftMs = Math.max(0, game.endsAt - now)
   const pct = (leftMs / total) * 100
-  const players = Object.values(game.players)
-  const answered = players.filter((p) => game.answers[p.id])
+  const voters = expectedVoters(game)
+  const answered = Object.keys(game.answers).map((id) => game.players[id]).filter(Boolean)
+  const options = game.roster.map((id) => game.players[id]).filter(Boolean)
 
   return (
     <div className="game">
       <TopBar game={game} right={<button className="btn ghost" onClick={onReveal}>Revelar ya ⏭</button>} />
       <div className="timerbar"><div style={{ width: pct + '%' }} className={pct < 25 ? 'low' : ''} /></div>
 
-      <div className="q-center">
+      <div className="q-row">
         <div className={`clock ${leftMs < 5000 ? 'urgent' : ''}`}>{Math.ceil(leftMs / 1000)}</div>
-        <h1 className="q-text">{q.text}</h1>
-        <p className="hint">Vota por la opción que crees que <b>más gente</b> escogió 🤔</p>
+        <QuestionTitle q={q} />
+        <div className="clock ghost">🤫</div>
       </div>
+      <p className="hint center">Alguien del corillo escribió esta. Vota desde tu teléfono 👇</p>
 
-      <div className={`tiles n${Math.min(q.options.length, 8)}`}>
-        {q.options.map((o, i) => (
-          <OptionTile key={i} i={i} label={o.label} players={game.players} />
+      <div className="people-grid">
+        {options.map((p) => (
+          <div className="person" key={p.id}>
+            <Avatar player={p} size={120} />
+            <span>{p.name}</span>
+          </div>
         ))}
       </div>
 
       <div className="answered-row">
-        <span className="answered-count">{answered.length} / {players.length} contestaron</span>
+        <span className="answered-count">{answered.length} / {voters.length} votaron</span>
         <div className="answered-avatars">
           {answered.map((p) => (
             <Avatar key={p.id} player={p} size={44} className="pop" />
@@ -64,67 +67,104 @@ export function QuestionScreen({ game, onReveal }) {
   )
 }
 
-export function RevealScreen({ game, onNext }) {
+export function RevealPickScreen({ game, onNext }) {
   const q = game.questions[game.qIndex]
-  const totalVotes = q.options.reduce((s, o) => s + (o.votes || 0), 0) || 1
-  const players = Object.values(game.players)
-  const pickers = (i) => players.filter((p) => game.answers[p.id]?.option === i)
-  const winners = game.correctOptions
-  const gotIt = players.filter((p) => winners.includes(game.answers[p.id]?.option))
+  const author = game.players[q.author] || GONE
+  const pick = game.players[q.pick] || GONE
+  const gotIt = Object.values(game.players)
+    .filter((p) => game.answers[p.id]?.option === q.pick)
+    .sort((a, b) => b.lastPoints - a.lastPoints)
 
   return (
     <div className="game">
-      <TopBar game={game} right={<button className="btn primary" onClick={onNext}>Ver tabla ▶</button>} />
-      <div className="q-center compact">
-        <h1 className="q-text">{q.text}</h1>
-        <p className="hint">
-          {winners.length === 0
-            ? 'Esta no tenía votos 🤷'
-            : winners.length > 1
-              ? 'Empate en la encuesta: cualquiera de esas contaba 👀'
-              : 'Esto fue lo que votó el corillo en secreto 🤫'}
-        </p>
+      <TopBar game={game} right={<button className="btn primary" onClick={onNext}>¿Y qué dijo la mayoría? ▶</button>} />
+      <QuestionTitle q={q} small />
+
+      <div className="pick-reveal">
+        <div className="pick-side rise">
+          <span className="muted big-label">La escribió</span>
+          <Avatar player={author} size={170} />
+          <span className="pick-name">{author.name}</span>
+        </div>
+        <div className="pick-arrow rise" style={{ animationDelay: '500ms' }}>
+          <span>y escogió a</span>
+          <span className="arrow">➜</span>
+        </div>
+        <div className="pick-side rise" style={{ animationDelay: '1100ms' }}>
+          <span className="muted big-label">🎯</span>
+          <Avatar player={pick} size={230} className="glow" />
+          <span className="pick-name accent">{pick.name}</span>
+        </div>
       </div>
 
+      <div className="answered-row">
+        <span className="answered-count">✅ Le dieron: {gotIt.length ? '' : 'nadie 😂'}</span>
+        <div className="answered-avatars">
+          {gotIt.map((p) => (
+            <div className="got" key={p.id}>
+              <Avatar player={p} size={44} />
+              <span>+{p.lastPoints}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function RevealVotesScreen({ game, onScores, onNext }) {
+  const q = game.questions[game.qIndex]
+  const rows = tally(game)
+  const maj = majorityIds(game)
+  const totalVotes = rows.reduce((n, r) => n + r.count, 0) || 1
+  const author = game.players[q.author] || GONE
+  const last = game.qIndex + 1 >= game.questions.length
+
+  let headline = 'Nadie votó 🦗'
+  if (rows.length) {
+    if (maj.includes(q.pick)) headline = `¡El corillo pensó igual que ${author.name}! 🤝`
+    else headline = `El corillo NO estuvo de acuerdo con ${author.name} 😂`
+  }
+
+  return (
+    <div className="game">
+      <TopBar
+        game={game}
+        right={
+          <>
+            <button className="btn ghost" onClick={onScores}>Ver tabla</button>
+            <button className="btn primary" onClick={last ? onScores : onNext}>{last ? 'Resultados finales 🏆' : 'Siguiente ▶'}</button>
+          </>
+        }
+      />
+      <QuestionTitle q={q} small />
+      <h2 className="headline">{headline}</h2>
+
       <div className="reveal-list">
-        {q.options.map((o, i) => {
-          const pct = Math.round(((o.votes || 0) / totalVotes) * 100)
-          const win = winners.includes(i)
-          const match = matchPlayer(o.label, game.players)
+        {rows.map((r) => {
+          const p = game.players[r.id] || GONE
+          const pct = Math.round((r.count / totalVotes) * 100)
+          const isMaj = maj.includes(r.id)
           return (
-            <div className={`reveal-row ${win ? 'win' : 'dim'}`} key={i}>
+            <div className={`reveal-row ${isMaj ? 'win' : 'dim'}`} key={r.id}>
               <div className="reveal-label">
-                <span className="swatch" style={{ background: COLORS[i % COLORS.length] }}>{SHAPES[i % SHAPES.length]}</span>
-                {match && <Avatar player={match} size={44} />}
-                <span>{o.label}</span>
-                {win && <span>👑</span>}
+                <Avatar player={p} size={56} />
+                <span>{p.name}</span>
+                {isMaj && <span>👑</span>}
+                {r.id === q.pick && <span className="tag">🎯 {author.name}</span>}
               </div>
               <div className="bar-wrap">
-                <div className="bar grow" style={{ width: Math.max(pct, 2) + '%', background: COLORS[i % COLORS.length] }} />
-                <span className="bar-num">{o.votes || 0} {o.votes === 1 ? 'voto' : 'votos'} · {pct}%</span>
+                <div className="bar grow" style={{ width: Math.max(pct, 3) + '%' }} />
+                <span className="bar-num">{r.count} {r.count === 1 ? 'voto' : 'votos'} · {pct}%</span>
               </div>
               <div className="pickers">
-                {pickers(i).map((p) => (
-                  <Avatar key={p.id} player={p} size={36} />
+                {r.voters.map((id) => (
+                  <Avatar key={id} player={game.players[id] || GONE} size={36} />
                 ))}
               </div>
             </div>
           )
         })}
-      </div>
-
-      <div className="answered-row">
-        <span className="answered-count">✅ Acertaron: {gotIt.length ? '' : 'nadie 😂'}</span>
-        <div className="answered-avatars">
-          {gotIt
-            .sort((a, b) => b.lastPoints - a.lastPoints)
-            .map((p) => (
-              <div className="got" key={p.id}>
-                <Avatar player={p} size={44} />
-                <span>+{p.lastPoints}</span>
-              </div>
-            ))}
-        </div>
       </div>
     </div>
   )
@@ -140,7 +180,7 @@ export function ScoresScreen({ game, onNext, onEnd }) {
         right={
           <>
             {!last && <button className="btn ghost" onClick={onEnd}>Terminar aquí</button>}
-            <button className="btn primary" onClick={onNext}>{last ? 'Resultados finales 🏆' : 'Siguiente pregunta ▶'}</button>
+            <button className="btn primary" onClick={last ? onEnd : onNext}>{last ? 'Resultados finales 🏆' : 'Siguiente pregunta ▶'}</button>
           </>
         }
       />
@@ -177,11 +217,12 @@ function Board({ title, emoji, rows, value }) {
   )
 }
 
-export function FinalScreen({ game, onAgain, onEditor }) {
+export function FinalScreen({ game, onAgain }) {
   const list = ranking(game.players)
   const podium = [list[1], list[0], list[2]]
   const heights = ['h2', 'h1', 'h3']
   const places = [2, 1, 3]
+  const played = game.qIndex + 1
 
   return (
     <div className="game final">
@@ -190,8 +231,8 @@ export function FinalScreen({ game, onAgain, onEditor }) {
       <div className="podium">
         {podium.map((p, k) =>
           p ? (
-            <div className={`podium-col rise`} key={p.id} style={{ animationDelay: [600, 1200, 0][k] + 'ms' }}>
-              <Avatar player={p} size={k === 1 ? 140 : 104} className="podium-avatar" />
+            <div className="podium-col rise" key={p.id} style={{ animationDelay: [600, 1200, 0][k] + 'ms' }}>
+              <Avatar player={p} size={k === 1 ? 140 : 104} />
               <div className="podium-name">{p.name}</div>
               <div className="podium-pts">{p.score} pts</div>
               <div className={`podium-block ${heights[k]}`}>{places[k]}</div>
@@ -202,14 +243,15 @@ export function FinalScreen({ game, onAgain, onEditor }) {
         )}
       </div>
 
-      <div className="boards">
+      <div className="boards four">
         <Board title="Puntos" emoji="⭐" rows={list} value={(p) => p.score} />
-        <Board title="Más preguntas buenas" emoji="✅" rows={mostCorrect(game.players)} value={(p) => `${p.correct} / ${game.questions.length}`} />
-        <Board title="Más rápidos (promedio al acertar)" emoji="⚡" rows={fastest(game.players)} value={(p) => fmtSecs(p.avgMs)} />
+        <Board title="Más buenas" emoji="✅" rows={mostCorrect(game.players)} value={(p) => `${p.correct} / ${p.answered || 0}`} />
+        <Board title="Más rápidos" emoji="⚡" rows={fastest(game.players)} value={(p) => fmtSecs(p.avgMs)} />
+        <Board title="Más señalado" emoji="👉" rows={mostPointed(game.players)} value={(p) => `${p.votesReceived} votos`} />
       </div>
+      <p className="muted center small">Se jugaron {played} preguntas. "Más rápidos" es el promedio de tiempo en las que acertaste.</p>
 
       <div className="final-actions">
-        <button className="btn ghost" onClick={onEditor}>✏️ Editar preguntas</button>
         <button className="btn primary big" onClick={onAgain}>🔁 Jugar otra vez</button>
       </div>
     </div>
