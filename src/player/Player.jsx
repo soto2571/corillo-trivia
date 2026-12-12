@@ -116,7 +116,7 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
       try { peer && peer.destroy() } catch { /* nada */ }
       peer = new Peer(peerOptions())
       peer.on('open', () => {
-        conn = peer.connect(PEER_PREFIX + code, { serialization: 'json', reliable: true })
+        conn = peer.connect(PEER_PREFIX + code, { serialization: 'binary', reliable: true })
         connRef.current = conn
         openTimer = setTimeout(() => { if (!conn.open) retry() }, 10000)
         conn.on('open', () => {
@@ -131,7 +131,10 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
           if (msg.phase === 'question' || msg.phase === 'writing') setDeadline(Date.now() + msg.remainingMs)
         })
         conn.on('close', retry)
-        conn.on('error', retry)
+        conn.on('error', (err) => {
+          console.warn('[conn]', err)
+          if (!conn.open) retry()
+        })
       })
       peer.on('error', (err) => {
         if (err.type === 'peer-unavailable') setStatus('nohost')

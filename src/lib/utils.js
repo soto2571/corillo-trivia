@@ -27,7 +27,7 @@ export function useNow(interval = 200) {
 }
 
 /** Recorta la foto en cuadrado y la comprime (~10 KB) para mandarla rápido por la red. */
-export async function fileToAvatar(file, size = 200) {
+export async function fileToAvatar(file, size = 160) {
   const url = URL.createObjectURL(file)
   try {
     const img = await new Promise((resolve, reject) => {
@@ -41,7 +41,7 @@ export async function fileToAvatar(file, size = 200) {
     canvas.width = canvas.height = size
     const ctx = canvas.getContext('2d')
     ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size)
-    return canvas.toDataURL('image/jpeg', 0.75)
+    return canvas.toDataURL('image/jpeg', 0.7)
   } finally {
     URL.revokeObjectURL(url)
   }
