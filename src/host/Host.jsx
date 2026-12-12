@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import Peer from 'peerjs'
-import { EMPTY_GAME, PEER_PREFIX, expectedVoters, isComplete, makeCode, peerOptions, reducer, rosterFor, rosterKey, viewFor } from '../lib/game.js'
+import { EMPTY_GAME, OFFLINE_AFTER_MS, PEER_PREFIX, expectedVoters, isComplete, makeCode, peerOptions, reducer, rosterFor, rosterKey, viewFor } from '../lib/game.js'
 import { load, save } from '../lib/utils.js'
 import Lobby from './Lobby.jsx'
 import WritingScreen from './WritingScreen.jsx'
@@ -30,10 +30,22 @@ export default function Host() {
     let peer = null
     let retryTimer = null
 
+    const dropConn = (conn) => {
+      if (conn.playerId && conns.current.get(conn.playerId) === conn) {
+        conns.current.delete(conn.playerId)
+        dispatch({ type: 'disconnect', id: conn.playerId })
+      }
+    }
+
     const handleConn = (conn) => {
+      conn.lastSeen = Date.now()
       conn.on('data', (msg) => {
+        conn.lastSeen = Date.now()
         if (!msg || typeof msg !== 'object') return
-        if (msg.type === 'join' && typeof msg.id === 'string') {
+        if (msg.type === 'bye') {
+          dropConn(conn)
+          conn.close()
+        } else if (msg.type === 'join' && typeof msg.id === 'string') {
           const old = conns.current.get(msg.id)
           if (old && old !== conn) old.close()
           conn.playerId = msg.id
@@ -49,13 +61,19 @@ export default function Host() {
           dispatch({ type: 'draft', id: conn.playerId, items: msg.items, done: msg.done })
         }
       })
-      conn.on('close', () => {
-        if (conn.playerId && conns.current.get(conn.playerId) === conn) {
-          conns.current.delete(conn.playerId)
-          dispatch({ type: 'disconnect', id: conn.playerId })
-        }
-      })
+      conn.on('close', () => dropConn(conn))
     }
+
+    // Si un teléfono deja de mandar su latido, se marca desconectado (y si vuelve, se reconecta solo)
+    const sweep = setInterval(() => {
+      const now = Date.now()
+      for (const conn of [...conns.current.values()]) {
+        if (now - conn.lastSeen > OFFLINE_AFTER_MS) {
+          dropConn(conn)
+          try { conn.close() } catch { /* nada */ }
+        }
+      }
+    }, 2000)
 
     const start = () => {
       if (dead) return
@@ -86,6 +104,7 @@ export default function Host() {
     return () => {
       dead = true
       clearTimeout(retryTimer)
+      clearInterval(sweep)
       try { peer && peer.destroy() } catch { /* nada */ }
       conns.current.clear()
       setPeerStatus('off')
@@ -143,6 +162,17 @@ export default function Host() {
 
   const next = () => advance(game, dispatch)
 
+  // Sacar a alguien: se le avisa al teléfono para que no se vuelva a conectar solo
+  const kick = (id) => {
+    const conn = conns.current.get(id)
+    conns.current.delete(id)
+    if (conn) {
+      try { if (conn.open) conn.send({ type: 'kicked' }) } catch { /* nada */ }
+      setTimeout(() => { try { conn.close() } catch { /* nada */ } }, 300)
+    }
+    dispatch({ type: 'kick', id })
+  }
+
   switch (game.phase) {
     case 'lobby':
       return (
@@ -151,14 +181,11 @@ export default function Host() {
           peerStatus={peerStatus}
           onSettings={(patch) => dispatch({ type: 'settings', patch })}
           onStart={() => dispatch({ type: 'startWriting', now: Date.now() })}
-          onKick={(id) => {
-            conns.current.get(id)?.close()
-            dispatch({ type: 'kick', id })
-          }}
+          onKick={kick}
         />
       )
     case 'writing':
-      return <WritingScreen game={game} onStartNow={() => dispatch({ type: 'startGame', now: Date.now() })} />
+      return <WritingScreen game={game} onKick={kick} onStartNow={() => dispatch({ type: 'startGame', now: Date.now() })} />
     case 'question':
       return <QuestionScreen game={game} onReveal={() => dispatch({ type: 'revealPick' })} />
     case 'revealPick':

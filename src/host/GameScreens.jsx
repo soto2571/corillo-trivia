@@ -1,3 +1,7 @@
+import {
+  ArrowRight, CircleCheckBig, Crown, EyeOff, Handshake, Play, Pointer, RotateCcw, SkipForward, Smartphone, Star, Target, Trophy,
+  Zap,
+} from 'lucide-react'
 import Avatar from '../Avatar.jsx'
 import { expectedVoters, fastest, majorityIds, mostCorrect, mostPointed, ranking, tally } from '../lib/game.js'
 import { fmtSecs, useNow } from '../lib/utils.js'
@@ -36,15 +40,15 @@ export function QuestionScreen({ game, onReveal }) {
 
   return (
     <div className="game">
-      <TopBar game={game} right={<button className="btn ghost" onClick={onReveal}>Revelar ya ⏭</button>} />
+      <TopBar game={game} right={<button className="btn ghost" onClick={onReveal}>Revelar ya <SkipForward size={18} /></button>} />
       <div className="timerbar"><div style={{ width: pct + '%' }} className={pct < 25 ? 'low' : ''} /></div>
 
       <div className="q-row">
         <div className={`clock ${leftMs < 5000 ? 'urgent' : ''}`}>{Math.ceil(leftMs / 1000)}</div>
         <QuestionTitle q={q} />
-        <div className="clock ghost">🤫</div>
+        <div className="clock ghost"><EyeOff size={40} /></div>
       </div>
-      <p className="hint center">Alguien del corillo escribió esta. Vota desde tu teléfono 👇</p>
+      <p className="hint center">Alguien del corillo escribió esta. Vota desde tu teléfono <Smartphone className="inline-icon" size={22} /></p>
 
       <div className="people-grid">
         {options.map((p) => (
@@ -77,7 +81,7 @@ export function RevealPickScreen({ game, onNext }) {
 
   return (
     <div className="game">
-      <TopBar game={game} right={<button className="btn primary" onClick={onNext}>¿Y qué dijo la mayoría? ▶</button>} />
+      <TopBar game={game} right={<button className="btn primary" onClick={onNext}>¿Y qué dijo la mayoría? <Play size={18} /></button>} />
       <QuestionTitle q={q} small />
 
       <div className="pick-reveal">
@@ -88,17 +92,17 @@ export function RevealPickScreen({ game, onNext }) {
         </div>
         <div className="pick-arrow rise" style={{ animationDelay: '500ms' }}>
           <span>y escogió a</span>
-          <span className="arrow">➜</span>
+          <span className="arrow"><ArrowRight size="1em" strokeWidth={3} /></span>
         </div>
         <div className="pick-side rise" style={{ animationDelay: '1100ms' }}>
-          <span className="muted big-label">🎯</span>
+          <span className="muted big-label"><Target className="accent" size={30} /></span>
           <Avatar player={pick} size={230} className="glow" />
           <span className="pick-name accent">{pick.name}</span>
         </div>
       </div>
 
       <div className="answered-row">
-        <span className="answered-count">✅ Le dieron: {gotIt.length ? '' : 'nadie 😂'}</span>
+        <span className="answered-count"><CircleCheckBig className="inline-icon good" size={22} /> Le dieron: {gotIt.length ? '' : 'nadie'}</span>
         <div className="answered-avatars">
           {gotIt.map((p) => (
             <div className="got" key={p.id}>
@@ -120,10 +124,10 @@ export function RevealVotesScreen({ game, onScores, onNext }) {
   const author = game.players[q.author] || GONE
   const last = game.qIndex + 1 >= game.questions.length
 
-  let headline = 'Nadie votó 🦗'
+  let headline = 'Nadie votó'
   if (rows.length) {
-    if (maj.includes(q.pick)) headline = `¡El corillo pensó igual que ${author.name}! 🤝`
-    else headline = `El corillo NO estuvo de acuerdo con ${author.name} 😂`
+    if (maj.includes(q.pick)) headline = <><Handshake className="inline-icon accent" size="1.1em" /> ¡El corillo pensó igual que {author.name}!</>
+    else headline = `El corillo NO estuvo de acuerdo con ${author.name}`
   }
 
   return (
@@ -133,7 +137,7 @@ export function RevealVotesScreen({ game, onScores, onNext }) {
         right={
           <>
             <button className="btn ghost" onClick={onScores}>Ver tabla</button>
-            <button className="btn primary" onClick={last ? onScores : onNext}>{last ? 'Resultados finales 🏆' : 'Siguiente ▶'}</button>
+            <button className="btn primary" onClick={last ? onScores : onNext}>{last ? <>Resultados finales <Trophy size={18} /></> : <>Siguiente <Play size={18} /></>}</button>
           </>
         }
       />
@@ -150,8 +154,8 @@ export function RevealVotesScreen({ game, onScores, onNext }) {
               <div className="reveal-label">
                 <Avatar player={p} size={56} />
                 <span>{p.name}</span>
-                {isMaj && <span>👑</span>}
-                {r.id === q.pick && <span className="tag">🎯 {author.name}</span>}
+                {isMaj && <Crown className="accent" size={26} />}
+                {r.id === q.pick && <span className="tag"><Target size={16} /> {author.name}</span>}
               </div>
               <div className="bar-wrap">
                 <div className="bar grow" style={{ width: Math.max(pct, 3) + '%' }} />
@@ -180,7 +184,7 @@ export function ScoresScreen({ game, onNext, onEnd }) {
         right={
           <>
             {!last && <button className="btn ghost" onClick={onEnd}>Terminar aquí</button>}
-            <button className="btn primary" onClick={last ? onEnd : onNext}>{last ? 'Resultados finales 🏆' : 'Siguiente pregunta ▶'}</button>
+            <button className="btn primary" onClick={last ? onEnd : onNext}>{last ? <>Resultados finales <Trophy size={18} /></> : <>Siguiente pregunta <Play size={18} /></>}</button>
           </>
         }
       />
@@ -200,10 +204,10 @@ export function ScoresScreen({ game, onNext, onEnd }) {
   )
 }
 
-function Board({ title, emoji, rows, value }) {
+function Board({ title, icon: Icon, rows, value }) {
   return (
     <div className="panel board">
-      <h3>{emoji} {title}</h3>
+      <h3><Icon className="inline-icon accent" size={22} /> {title}</h3>
       {rows.length === 0 && <p className="muted">Nadie todavía</p>}
       {rows.slice(0, 5).map((p, i) => (
         <div className="board-row" key={p.id}>
@@ -226,7 +230,7 @@ export function FinalScreen({ game, onAgain }) {
 
   return (
     <div className="game final">
-      <h1 className="section-title">🏆 ¡Se acabó! 🏆</h1>
+      <h1 className="section-title"><Trophy className="inline-icon accent" size="0.9em" /> ¡Se acabó!</h1>
 
       <div className="podium">
         {podium.map((p, k) =>
@@ -244,15 +248,15 @@ export function FinalScreen({ game, onAgain }) {
       </div>
 
       <div className="boards four">
-        <Board title="Puntos" emoji="⭐" rows={list} value={(p) => p.score} />
-        <Board title="Más buenas" emoji="✅" rows={mostCorrect(game.players)} value={(p) => `${p.correct} / ${p.answered || 0}`} />
-        <Board title="Más rápidos" emoji="⚡" rows={fastest(game.players)} value={(p) => fmtSecs(p.avgMs)} />
-        <Board title="Más señalado" emoji="👉" rows={mostPointed(game.players)} value={(p) => `${p.votesReceived} votos`} />
+        <Board title="Puntos" icon={Star} rows={list} value={(p) => p.score} />
+        <Board title="Más buenas" icon={CircleCheckBig} rows={mostCorrect(game.players)} value={(p) => `${p.correct} / ${p.answered || 0}`} />
+        <Board title="Más rápidos" icon={Zap} rows={fastest(game.players)} value={(p) => fmtSecs(p.avgMs)} />
+        <Board title="Más señalado" icon={Pointer} rows={mostPointed(game.players)} value={(p) => `${p.votesReceived} votos`} />
       </div>
       <p className="muted center small">Se jugaron {played} preguntas. "Más rápidos" es el promedio de tiempo en las que acertaste.</p>
 
       <div className="final-actions">
-        <button className="btn primary big" onClick={onAgain}>🔁 Jugar otra vez</button>
+        <button className="btn primary big" onClick={onAgain}><RotateCcw size={22} /> Jugar otra vez</button>
       </div>
     </div>
   )

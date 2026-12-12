@@ -1,10 +1,10 @@
 import { QRCodeSVG } from 'qrcode.react'
-import Avatar from '../Avatar.jsx'
+import { CircleCheckBig, PenLine, Play } from 'lucide-react'
 import { isComplete } from '../lib/game.js'
 import { useNow } from '../lib/utils.js'
-import { joinUrlFor } from './Lobby.jsx'
+import { PlayerChip, joinUrlFor } from './Lobby.jsx'
 
-export default function WritingScreen({ game, onStartNow }) {
+export default function WritingScreen({ game, onStartNow, onKick }) {
   const now = useNow(250)
   const left = Math.max(0, Math.ceil((game.writeEndsAt - now) / 1000))
   const total = game.settings.writeSecs
@@ -17,13 +17,13 @@ export default function WritingScreen({ game, onStartNow }) {
       <div className="topbar">
         <span className="pill">Sala {game.code}</span>
         <div className="spacer" />
-        <button className="btn primary" disabled={!totalDone} onClick={onStartNow}>Empezar ya ▶</button>
+        <button className="btn primary" disabled={!totalDone} onClick={onStartNow}>Empezar ya <Play size={18} /></button>
       </div>
 
       <div className="q-center">
-        <h1 className="q-text">✍️ ¡A escribir!</h1>
+        <h1 className="q-text"><PenLine className="inline-icon accent" size="0.9em" /> ¡A escribir!</h1>
         <p className="hint">
-          Cada quien escribe {per} cosas para <b>"¿Quién es más propenso a…?"</b> y escoge a quién le toca. Nadie más lo ve 🤫
+          Cada quien escribe {per} cosas para <b>"¿Quién es más propenso a…?"</b> y escoge a quién le toca. Nadie más lo ve.
         </p>
         <div className={`big-clock ${left <= 30 ? 'urgent' : ''}`}>
           {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
@@ -37,16 +37,14 @@ export default function WritingScreen({ game, onStartNow }) {
           const n = d?.items.filter(isComplete).length || 0
           const done = d?.done && n > 0
           return (
-            <div className={`writer ${done ? 'done' : ''} ${p.connected ? '' : 'offline'}`} key={p.id}>
-              <Avatar player={p} size={88} />
-              <span className="pname">{p.name}</span>
+            <PlayerChip key={p.id} player={p} size={88} className={`writer ${done ? 'done' : ''}`} onKick={p.connected ? null : onKick}>
               <div className="dots">
                 {Array.from({ length: per }, (_, i) => (
                   <span key={i} className={i < n ? 'on' : ''} />
                 ))}
               </div>
-              {done && <span className="check pop">✅</span>}
-            </div>
+              {done && <span className="check pop"><CircleCheckBig size={30} /></span>}
+            </PlayerChip>
           )
         })}
       </div>

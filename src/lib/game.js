@@ -5,6 +5,10 @@
 
 export const PEER_PREFIX = 'corillotrivia-'
 
+/** Cada cuánto el teléfono le dice al TV "sigo aquí", y cuánto espera el TV antes de marcarlo desconectado. */
+export const HEARTBEAT_MS = 3000
+export const OFFLINE_AFTER_MS = 10000
+
 export const uid = () => Math.random().toString(36).slice(2, 10)
 
 export function makeCode() {
@@ -212,7 +216,7 @@ export function reducer(state, a) {
           if (isComplete(it) && state.players[it.pick]) list.push({ id: uid(), text: cleanText(it.text), author, pick: it.pick })
         }
       }
-      if (!list.length) return { ...state, phase: 'lobby', notice: 'Nadie terminó una pregunta 😅 Intenten otra vez.' }
+      if (!list.length) return { ...state, phase: 'lobby', notice: 'Nadie terminó una pregunta. Intenten otra vez.' }
       return {
         ...state,
         phase: 'question',

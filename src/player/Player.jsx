@@ -1,7 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Peer from 'peerjs'
+import {
+  AlarmClock, Camera, Check, CircleCheckBig, Dices, EyeOff, FileText, Hourglass, Medal, Moon, PartyPopper, Pencil, Target,
+  Trophy, Tv, UserX, X,
+} from 'lucide-react'
 import Avatar from '../Avatar.jsx'
-import { PEER_PREFIX, SUGGESTIONS, isComplete, peerOptions, uid } from '../lib/game.js'
+import { HEARTBEAT_MS, PEER_PREFIX, SUGGESTIONS, isComplete, peerOptions, uid } from '../lib/game.js'
 import { fileToAvatar, load, save, useNow } from '../lib/utils.js'
 
 export default function Player({ initialCode }) {
@@ -59,7 +63,7 @@ function JoinForm({ code, setCode, lockCode, profile, onJoin }) {
       <h1 className="title small-title">¿Quién es más propenso?</h1>
 
       <label className="photo-pick">
-        {photo ? <img src={photo} alt="Tu foto" /> : <span>{busy ? '…' : '📸'}</span>}
+        {photo ? <img src={photo} alt="Tu foto" /> : <span>{busy ? '…' : <Camera size={40} />}</span>}
         <input type="file" accept="image/*" onChange={(e) => pick(e.target.files[0])} />
       </label>
       <p className="muted small center">{photo ? 'Toca para cambiar la foto' : 'Toca para ponerte foto'}</p>
@@ -76,12 +80,12 @@ function JoinForm({ code, setCode, lockCode, profile, onJoin }) {
       )}
 
       <button className="btn primary big full" disabled={!canJoin || busy} onClick={() => onJoin({ name: name.trim(), photo })}>
-        Entrar {lockCode ? `a la sala ${code}` : ''} 🎉
+        Entrar {lockCode ? `a la sala ${code}` : ''}
       </button>
 
       {!lockCode && (
         <a className="btn ghost full host-link" href="?tv">
-          📺 Crear sala (en la compu del TV)
+          <Tv size={18} /> Crear sala (en la compu del TV)
         </a>
       )}
     </div>
@@ -89,7 +93,7 @@ function JoinForm({ code, setCode, lockCode, profile, onJoin }) {
 }
 
 function PlayerGame({ code, profile, pid, onEditProfile }) {
-  const [status, setStatus] = useState('connecting') // connecting | connected | reconnecting | nohost
+  const [status, setStatus] = useState('connecting') // connecting | connected | reconnecting | nohost | kicked
   const [view, setView] = useState(null)
   const [slow, setSlow] = useState(false) // lleva rato sin poder entrar
   const [roster, setRoster] = useState([])
@@ -105,6 +109,10 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
     let openTimer = null
     let peerTimer = null
     const slowTimer = setTimeout(() => setSlow(true), 15000)
+    // Latido: el TV marca como desconectado al que deja de mandarlo (cerrar la pestaña no siempre avisa)
+    const beat = setInterval(() => {
+      if (conn && conn.open) conn.send({ type: 'ping' })
+    }, HEARTBEAT_MS)
 
     const retry = () => {
       if (dead) return
@@ -134,6 +142,13 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
           conn.send({ type: 'join', id: pid, name: profile.name, photo: profile.photo })
         })
         conn.on('data', (msg) => {
+          if (msg?.type === 'kicked') {
+            dead = true
+            clearTimeout(retryTimer)
+            setStatus('kicked')
+            setTimeout(() => { try { peer.destroy() } catch { /* nada */ } }, 200)
+            return
+          }
           if (msg?.type === 'roster') setRoster(msg.players || [])
           if (msg?.type !== 'state') return
           setView(msg)
@@ -160,13 +175,21 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
     }
     document.addEventListener('visibilitychange', onVisible)
 
+    // Al cerrar la pestaña o salir de la página, avisar al TV para que salga desconectado enseguida
+    const onLeave = () => {
+      try { if (conn && conn.open) conn.send({ type: 'bye' }) } catch { /* nada */ }
+    }
+    window.addEventListener('pagehide', onLeave)
+
     return () => {
       dead = true
       clearTimeout(retryTimer)
       clearTimeout(openTimer)
       clearTimeout(peerTimer)
       clearTimeout(slowTimer)
+      clearInterval(beat)
       document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('pagehide', onLeave)
       try { peer && peer.destroy() } catch { /* nada */ }
     }
   }, [code, pid, profile])
@@ -195,7 +218,14 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
         <span className="pill">{me.score || 0} pts</span>
       </div>
 
-      {status !== 'connected' || !view ? (
+      {status === 'kicked' ? (
+        <div className="phone-center">
+          <div className="result-icon bad"><UserX /></div>
+          <h2>Te sacaron de la sala</h2>
+          <p className="muted">Si fue un error, puedes volver a entrar.</p>
+          <button className="btn primary" onClick={onEditProfile}>Volver a entrar</button>
+        </div>
+      ) : status !== 'connected' || !view ? (
         <Connecting status={status} code={code} slow={slow} onEdit={onEditProfile} />
       ) : view.phase === 'writing' && view.writing ? (
         <PhoneWriting key={view.writing.round} view={view} roster={roster} deadline={deadline} send={send} code={code} />
@@ -269,10 +299,10 @@ function PhoneWriting({ view, roster, deadline, send, code }) {
     return (
       <div className="phone-center">
         {timer}
-        <div className="result-emoji pop">✅</div>
+        <div className="result-icon good pop"><CircleCheckBig /></div>
         <h2>¡Listo! Mandaste {nDone} preguntas</h2>
         <p className="muted">Esperando a los demás… mira el TV</p>
-        <button className="btn ghost" onClick={() => setDone(false)}>✏️ Editar mis preguntas</button>
+        <button className="btn ghost" onClick={() => setDone(false)}><Pencil size={18} /> Editar mis preguntas</button>
       </div>
     )
   }
@@ -284,20 +314,22 @@ function PhoneWriting({ view, roster, deadline, send, code }) {
         {timer}
       </div>
       <p className="phone-q-text">¿Quién es más propenso a…?</p>
-      <p className="muted small center">Escribe y escoge a quién le toca. Es secreto 🤫</p>
+      <p className="muted small center">Escribe y escoge a quién le toca. Es secreto.</p>
 
       {items.map((it, i) => (
         <div className={`wcard ${isComplete(it) ? 'ok' : ''}`} key={i}>
           <div className="wcard-top">
             <span className="qnum">{i + 1}</span>
-            <input
+            <AutoTextarea
               className="winput"
               placeholder="…llegar tarde a una salida"
               maxLength={90}
               value={it.text}
-              onChange={(e) => setItem(i, { text: e.target.value })}
+              onChange={(text) => setItem(i, { text })}
             />
-            <button className="icon" title="Dame una idea" onClick={() => dice(i)}>🎲</button>
+            <button className="icon" title="Dame una idea" aria-label="Dame una idea" onClick={() => dice(i)}>
+              <Dices size={18} />
+            </button>
           </div>
           <div className="wpicker">
             {roster.map((p) => (
@@ -311,7 +343,7 @@ function PhoneWriting({ view, roster, deadline, send, code }) {
       ))}
 
       <button className="btn primary big full sticky-btn" disabled={nDone < per} onClick={() => setDone(true)}>
-        {nDone < per ? `Te faltan ${per - nDone}` : '¡Listo! ✅'}
+        {nDone < per ? `Te faltan ${per - nDone}` : <><Check size={20} /> ¡Listo!</>}
       </button>
     </div>
   )
@@ -329,7 +361,7 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
     return (
       <div className="phone-center">
         <Avatar player={me} size={140} className="pop" />
-        <h2>¡Estás dentro, {me?.name}! 🎉</h2>
+        <h2><PartyPopper className="inline-icon accent" /> ¡Estás dentro, {me?.name}!</h2>
         <p className="muted">Mira el TV. El juego empieza pronto.</p>
         <p className="muted small">{view.playerCount} en la sala</p>
         <button className="link" onClick={onEdit}>Cambiar nombre o foto</button>
@@ -342,7 +374,7 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
     if (q.isMine) {
       return (
         <div className="phone-center">
-          <div className="result-emoji">🤫</div>
+          <div className="result-icon"><EyeOff /></div>
           <h2>Esta la escribiste tú</h2>
           <p className="muted">"Más propenso a {q.text}"</p>
           {q.pick && (
@@ -352,7 +384,7 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
               <b>{P(q.pick).name}</b>
             </div>
           )}
-          <p className="muted small">No puedes votar. Disimula 😏</p>
+          <p className="muted small">No puedes votar. Disimula.</p>
         </div>
       )
     }
@@ -361,14 +393,15 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
         <div className="phone-center">
           <Avatar player={P(myAnswer)} size={140} className="pop" />
           <h2>Votaste por {P(myAnswer).name}</h2>
-          <p className="muted">Esperando a los demás… ⏳</p>
+          <p className="muted"><Hourglass className="inline-icon" size={16} /> Esperando a los demás…</p>
         </div>
       )
     }
     if (left === 0) {
       return (
         <div className="phone-center">
-          <h2>⏰ Se acabó el tiempo</h2>
+          <div className="result-icon bad"><AlarmClock /></div>
+          <h2>Se acabó el tiempo</h2>
         </div>
       )
     }
@@ -398,12 +431,14 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
       <div className={`phone-center result ${q.isMine ? '' : right ? 'good' : myAnswer != null ? 'bad' : ''}`}>
         {q.isMine ? (
           <>
-            <div className="result-emoji pop">📝</div>
+            <div className="result-icon pop"><FileText /></div>
             <h2>Era tu pregunta</h2>
           </>
         ) : (
           <>
-            <div className="result-emoji pop">{right ? '🎯' : myAnswer != null ? '😬' : '😴'}</div>
+            <div className={`result-icon pop ${right ? 'good' : myAnswer != null ? 'bad' : ''}`}>
+              {right ? <Target /> : myAnswer != null ? <X /> : <Moon />}
+            </div>
             <h2>{right ? '¡Le diste!' : myAnswer != null ? 'Nope' : 'No votaste'}</h2>
             {right && <div className="plus">+{me.lastPoints}</div>}
           </>
@@ -423,14 +458,14 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
   }
 
   if (phase === 'final') {
-    const medal = ['🥇', '🥈', '🥉'][me.rank - 1] || '🎮'
+    const medal = ['gold', 'silver', 'bronze'][me.rank - 1]
     return (
       <div className="phone-center">
-        <div className="result-emoji pop">{medal}</div>
+        <div className={`result-icon pop ${medal || ''}`}>{medal ? <Medal /> : <Trophy />}</div>
         <h2>Quedaste #{me.rank} de {view.playerCount}</h2>
         <p className="plus">{me.score} pts</p>
         <p className="muted">{me.correct} buenas</p>
-        <p className="muted small">Mira el TV para las tablas 🏆</p>
+        <p className="muted small">Mira el TV para las tablas</p>
       </div>
     )
   }
@@ -439,5 +474,27 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
     <div className="phone-center">
       <div className="spinner" />
     </div>
+  )
+}
+
+/** Caja de texto que crece con lo que escribes, para ver la pregunta completa. Enter no hace salto de línea. */
+function AutoTextarea({ value, onChange, className, ...rest }) {
+  const ref = useRef(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = el.scrollHeight + 2 + 'px'
+  }, [value])
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      className={className}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\n/g, ' '))}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } }}
+      {...rest}
+    />
   )
 }
