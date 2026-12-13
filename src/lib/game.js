@@ -7,7 +7,11 @@ export const PEER_PREFIX = 'corillotrivia-'
 
 /** Cada cuánto el teléfono le dice al TV "sigo aquí", y cuánto espera el TV antes de marcarlo desconectado. */
 export const HEARTBEAT_MS = 3000
-export const OFFLINE_AFTER_MS = 10000
+export const OFFLINE_AFTER_MS = 12000
+/** Si la conexión WebRTC dice que se cayó por más de esto, se marca desconectado. */
+export const ICE_GRACE_MS = 4000
+/** Si lleva este rato desconectado y sin dar señales, se cierra la conexión del todo. */
+export const DROP_AFTER_MS = 60000
 
 export const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -172,6 +176,12 @@ export function reducer(state, a) {
       const p = state.players[a.id]
       if (!p) return state
       return { ...state, players: { ...state.players, [a.id]: { ...p, connected: false } } }
+    }
+
+    case 'online': {
+      const p = state.players[a.id]
+      if (!p || p.connected) return state
+      return { ...state, players: { ...state.players, [a.id]: { ...p, connected: true } } }
     }
 
     case 'kick': {

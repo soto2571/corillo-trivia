@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Peer from 'peerjs'
 import {
-  AlarmClock, Camera, Check, CircleCheckBig, Dices, EyeOff, FileText, Hourglass, Medal, Moon, PartyPopper, Pencil, Target,
+  AlarmClock, Camera, Check, CircleCheckBig, Dices, EyeOff, FileText, Hourglass, Medal, Moon, PartyPopper, Pencil, RotateCcw, Target,
   Trophy, Tv, UserX, X,
 } from 'lucide-react'
 import Avatar from '../Avatar.jsx'
@@ -125,28 +125,32 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
 
     const connect = () => {
       if (dead) return
-      try { peer && peer.destroy() } catch { /* nada */ }
-      peer = new Peer(peerOptions())
+      const old = peer
+      // Los avisos de un peer o una conexión viejos se ignoran (si no, al destruirlos se pedía otro reintento)
+      const p = (peer = new Peer(peerOptions()))
+      const current = () => !dead && p === peer
+      try { old && old.destroy() } catch { /* nada */ }
       // Si el servidor de PeerJS no contesta, no nos quedamos esperando para siempre
-      peerTimer = setTimeout(() => { if (!peer.open) retry() }, 10000)
-      peer.on('open', () => {
+      peerTimer = setTimeout(() => { if (current() && !p.open) retry() }, 10000)
+      p.on('open', () => {
+        if (!current()) return
         clearTimeout(peerTimer)
-        conn = peer.connect(PEER_PREFIX + code, { serialization: 'binary', reliable: true })
-        connRef.current = conn
-        openTimer = setTimeout(() => { if (!conn.open) retry() }, 10000)
-        conn.on('open', () => {
+        const c = (conn = p.connect(PEER_PREFIX + code, { serialization: 'binary', reliable: true }))
+        connRef.current = c
+        openTimer = setTimeout(() => { if (current() && !c.open) retry() }, 10000)
+        c.on('open', () => {
           clearTimeout(openTimer)
           clearTimeout(slowTimer)
           setSlow(false)
           setStatus('connected')
-          conn.send({ type: 'join', id: pid, name: profile.name, photo: profile.photo })
+          c.send({ type: 'join', id: pid, name: profile.name, photo: profile.photo })
         })
-        conn.on('data', (msg) => {
+        c.on('data', (msg) => {
           if (msg?.type === 'kicked') {
             dead = true
             clearTimeout(retryTimer)
             setStatus('kicked')
-            setTimeout(() => { try { peer.destroy() } catch { /* nada */ } }, 200)
+            setTimeout(() => { try { p.destroy() } catch { /* nada */ } }, 200)
             return
           }
           if (msg?.type === 'roster') setRoster(msg.players || [])
@@ -154,15 +158,21 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
           setView(msg)
           if (msg.phase === 'question' || msg.phase === 'writing') setDeadline(Date.now() + msg.remainingMs)
         })
-        conn.on('close', retry)
-        conn.on('error', (err) => {
+        c.on('close', () => { if (current() && c === conn) retry() })
+        c.on('error', (err) => {
           console.warn('[conn]', err)
-          if (!conn.open) retry()
+          if (current() && c === conn && !c.open) retry()
         })
       })
-      peer.on('error', (err) => {
+      p.on('error', (err) => {
+        if (!current()) return
+        // Ya conectados con el TV, que se caiga el servidor de PeerJS no importa: los datos van directo
+        if (conn && conn.open) return
         if (err.type === 'peer-unavailable') setStatus('nohost')
         retry()
+      })
+      p.on('disconnected', () => {
+        if (current() && !(conn && conn.open)) retry()
       })
     }
     connect()
@@ -230,7 +240,7 @@ function PlayerGame({ code, profile, pid, onEditProfile }) {
       ) : view.phase === 'writing' && view.writing ? (
         <PhoneWriting key={view.writing.round} view={view} roster={roster} deadline={deadline} send={send} code={code} />
       ) : (
-        <PhoneScreen view={view} byId={byId} deadline={deadline} pick={pick} onAnswer={answer} onEdit={onEditProfile} />
+        <PhoneScreen view={view} byId={byId} deadline={deadline} pick={pick} onAnswer={answer} onEdit={onEditProfile} onAgain={() => send({ type: 'again' })} />
       )}
     </div>
   )
@@ -351,7 +361,7 @@ function PhoneWriting({ view, roster, deadline, send, code }) {
 
 /* ---------------- Resto del juego ---------------- */
 
-function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
+function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit, onAgain }) {
   const now = useNow(250)
   const { phase, question: q, me } = view
   const myAnswer = view.myAnswer ?? (pick.q === view.qIndex ? pick.option : null)
@@ -466,6 +476,7 @@ function PhoneScreen({ view, byId, deadline, pick, onAnswer, onEdit }) {
         <p className="plus">{me.score} pts</p>
         <p className="muted">{me.correct} buenas</p>
         <p className="muted small">Mira el TV para las tablas</p>
+        <button className="btn primary big full" onClick={onAgain}><RotateCcw size={20} /> Jugar otra vez</button>
       </div>
     )
   }

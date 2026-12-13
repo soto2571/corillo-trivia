@@ -240,7 +240,8 @@ textarea { width: 100%; resize: vertical; }
 .board h3 { margin: 0 0 12px; font-size: 22px; }
 .board-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 19px; }
 .bval { font-weight: 700; color: var(--accent); }
-.final-actions { display: flex; justify-content: center; gap: 16px; margin-top: 16px; }
+.final-actions { position: sticky; bottom: 16px; z-index: 5; display: flex; justify-content: center; gap: 16px; margin-top: 16px; }
+.final-actions .btn { box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
 @media (max-width: 900px) { .boards { grid-template-columns: 1fr; } }
 
 /* ---------- Teléfono ---------- */

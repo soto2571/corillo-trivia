@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from 'react'
 import Peer from 'peerjs'
-import { EMPTY_GAME, OFFLINE_AFTER_MS, PEER_PREFIX, expectedVoters, isComplete, makeCode, peerOptions, reducer, rosterFor, rosterKey, viewFor } from '../lib/game.js'
+import { DROP_AFTER_MS, EMPTY_GAME, ICE_GRACE_MS, OFFLINE_AFTER_MS, PEER_PREFIX, expectedVoters, isComplete, makeCode, peerOptions, reducer, rosterFor, rosterKey, viewFor } from '../lib/game.js'
 import { load, save } from '../lib/utils.js'
 import Lobby from './Lobby.jsx'
 import WritingScreen from './WritingScreen.jsx'
@@ -37,43 +37,88 @@ export default function Host() {
       }
     }
 
+    // Llegó algo de este teléfono: si estaba marcado desconectado, vuelve a verde
+    const markSeen = (conn) => {
+      conn.lastSeen = Date.now()
+      if (conn.offline && conn.playerId && conns.current.get(conn.playerId) === conn) {
+        conn.offline = false
+        dispatch({ type: 'online', id: conn.playerId })
+      }
+    }
+
     const handleConn = (conn) => {
       conn.lastSeen = Date.now()
       conn.on('data', (msg) => {
-        conn.lastSeen = Date.now()
         if (!msg || typeof msg !== 'object') return
+        if (msg.type === 'ping') conn.sendsPings = true
         if (msg.type === 'bye') {
           dropConn(conn)
           conn.close()
-        } else if (msg.type === 'join' && typeof msg.id === 'string') {
+          return
+        }
+        if (msg.type === 'join' && typeof msg.id === 'string') {
           const old = conns.current.get(msg.id)
           if (old && old !== conn) old.close()
           conn.playerId = msg.id
           conn.rosterKey = null
+          conn.offline = false
+          conn.lastSeen = Date.now()
           conns.current.set(msg.id, conn)
           const name = String(msg.name || 'Sin nombre').trim().slice(0, 20) || 'Sin nombre'
           const photo = typeof msg.photo === 'string' && msg.photo.length < 300000 ? msg.photo : null
           dispatch({ type: 'join', id: msg.id, name, photo })
           setTimeout(() => sendTo(conn, gameRef.current), 50)
-        } else if (msg.type === 'answer' && conn.playerId) {
+          return
+        }
+        markSeen(conn)
+        if (msg.type === 'answer' && conn.playerId) {
           dispatch({ type: 'answer', id: conn.playerId, option: String(msg.option), now: Date.now() })
         } else if (msg.type === 'draft' && conn.playerId) {
           dispatch({ type: 'draft', id: conn.playerId, items: msg.items, done: msg.done })
+        } else if (msg.type === 'again' && conn.playerId && gameRef.current.phase === 'final') {
+          dispatch({ type: 'reset' })
         }
       })
       conn.on('close', () => dropConn(conn))
     }
 
-    // Si un teléfono deja de mandar su latido, se marca desconectado (y si vuelve, se reconecta solo)
+    // ¿Sigue ahí cada teléfono? Se mira el latido y el estado de la conexión WebRTC.
+    // Solo se marca gris en el TV; la conexión NO se corta (si el teléfono sigue vivo, vuelve a verde solo).
+    // Se cierra de verdad únicamente si lleva mucho rato sin dar señales.
     const sweep = setInterval(() => {
       const now = Date.now()
       for (const conn of [...conns.current.values()]) {
-        if (now - conn.lastSeen > OFFLINE_AFTER_MS) {
+        const ice = conn.peerConnection?.iceConnectionState
+        if (['disconnected', 'failed', 'closed'].includes(ice)) conn.iceDownSince = conn.iceDownSince || now
+        else conn.iceDownSince = 0
+        const iceDown = conn.iceDownSince && now - conn.iceDownSince > ICE_GRACE_MS
+        const silent = conn.sendsPings && now - conn.lastSeen > OFFLINE_AFTER_MS
+        if ((iceDown || silent) && !conn.offline) {
+          conn.offline = true
+          dispatch({ type: 'disconnect', id: conn.playerId })
+        }
+        if (conn.offline && now - conn.lastSeen > DROP_AFTER_MS) {
           dropConn(conn)
           try { conn.close() } catch { /* nada */ }
         }
       }
     }, 2000)
+
+    // El servidor de PeerJS solo sirve para que los teléfonos nuevos encuentren al TV. Si se pierde,
+    // PeerJS deja vivas las conexiones con los teléfonos que ya entraron: solo hay que reconectarse a él.
+    // (Antes se destruía todo y todos los teléfonos salían en "Reconectando".)
+    const reconnectSoon = () => {
+      if (dead) return
+      setPeerStatus('connecting')
+      clearTimeout(retryTimer)
+      retryTimer = setTimeout(() => {
+        if (dead) return
+        if (peer.destroyed) start()
+        else if (peer.disconnected) {
+          try { peer.reconnect() } catch { reconnectSoon() }
+        }
+      }, 3000)
+    }
 
     const start = () => {
       if (dead) return
@@ -81,22 +126,11 @@ export default function Host() {
       peer = new Peer(PEER_PREFIX + game.code, peerOptions())
       peer.on('open', () => setPeerStatus('ready'))
       peer.on('connection', handleConn)
-      peer.on('disconnected', () => {
-        if (dead || peer.destroyed) return
-        setPeerStatus('connecting')
-        try { peer.reconnect() } catch { /* se reintenta abajo */ }
-      })
+      peer.on('disconnected', reconnectSoon)
       peer.on('error', (err) => {
         if (dead) return
-        const fatal = ['unavailable-id', 'network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible']
-        if (fatal.includes(err.type)) {
-          setPeerStatus('connecting')
-          try { peer.destroy() } catch { /* nada */ }
-          clearTimeout(retryTimer)
-          retryTimer = setTimeout(start, 3000)
-        } else {
-          console.warn('[peer]', err.type, err)
-        }
+        if (peer.destroyed || peer.disconnected) reconnectSoon()
+        else console.warn('[peer]', err.type, err)
       })
     }
     start()
