@@ -4,6 +4,7 @@ import { DROP_AFTER_MS, EMPTY_GAME, ICE_GRACE_MS, OFFLINE_AFTER_MS, PEER_PREFIX,
 import { load, save } from '../lib/utils.js'
 import Lobby from './Lobby.jsx'
 import WritingScreen from './WritingScreen.jsx'
+import { useBots } from './bots.js'
 import { QuestionScreen, RevealPickScreen, RevealVotesScreen, ScoresScreen, FinalScreen } from './GameScreens.jsx'
 
 export default function Host() {
@@ -17,6 +18,8 @@ export default function Host() {
   gameRef.current = game
 
   useEffect(() => save('corillo_game2', game), [game])
+
+  useBots(game, gameRef, dispatch)
 
   // La sala se crea sola la primera vez
   useEffect(() => {
